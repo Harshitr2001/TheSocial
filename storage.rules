@@ -1,0 +1,27 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isMe(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isImage(maxMegabytes) {
+      return request.resource.contentType.matches('image/(jpeg|png|webp|gif|heic)')
+        && request.resource.size < maxMegabytes * 1024 * 1024;
+    }
+
+    // The app gives every upload a new random name.
+    match /posts/{uid}/{file} {
+      allow get: if request.auth != null;
+      allow create: if isMe(uid) && isImage(8);
+      allow delete: if isMe(uid);
+    }
+
+    match /avatars/{uid}/{file} {
+      allow get: if request.auth != null;
+      allow create: if isMe(uid) && isImage(5);
+      allow delete: if isMe(uid);
+    }
+  }
+}

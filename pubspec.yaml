@@ -1,36 +1,37 @@
 name: thesocial
-description: A new Flutter project.
-publish_to: 'none' # Remove this line if you wish to publish to pub.dev
-version: 1.0.0+1
+description: A social media app built with Flutter and Firebase.
+publish_to: none
+version: 1.1.0+2
 
 environment:
-  sdk: ">=2.7.0 <3.0.0"
+  sdk: ^3.12.0
+  flutter: ">=3.44.0"
 
 dependencies:
+  # The next major Firebase releases use iOS SDK 13. google_sign_in fits that only from Flutter 3.47.
+  cloud_firestore: ^6.10.2
+  firebase_auth: ^6.7.1
+  firebase_core: ^4.15.2
+  firebase_storage: ^13.6.1
   flutter:
     sdk: flutter
-  cloud_firestore: any
-  cupertino_icons: any
-  custom_navigation_bar: any
-  eva_icons_flutter: any
-  firebase_auth: any
-  firebase_core: any
-  firebase_storage: any
-  font_awesome_flutter: any
-  google_sign_in: any
-  image_picker: any
-  lottie: any
-  page_transition: any
-  provider: any
-  timeago: any
-  intl: any
-  shared_preferences: any
+  font_awesome_flutter: ^11.0.0
+  google_sign_in: ^7.2.0
+  image_picker: ^1.2.4
+  lottie: ^3.7.0
+  provider: ^6.1.6
+  timeago: ^3.7.1
 
 dev_dependencies:
+  fake_cloud_firestore: ^4.4.0
+  flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
-flutter:
+  integration_test:
+    sdk: flutter
+  mocktail: ^1.0.5
 
+flutter:
   uses-material-design: true
   assets:
     - assets/images/
@@ -40,9 +41,3 @@ flutter:
     - family: Poppins
       fonts:
         - asset: assets/fonts/Poppins.ttf
-
-    - family: Monteserrat
-      fonts:
-        - asset: assets/fonts/Monteserat.ttf
-  # For details regarding fonts from package dependencies,
-  # see https://flutter.dev/custom-fonts/#from-packages

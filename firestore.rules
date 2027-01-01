@@ -1,0 +1,239 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMe(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function profile(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    // Posts, comments, likes, follows and groups carry a copy of a user's name and picture.
+    // The copy must match that user's profile, so nobody can write under another name.
+    function copiesProfile(data, uid) {
+      return data.useruid == uid
+        && data.username == profile(uid).username
+        && data.userimage == profile(uid).userimage;
+    }
+
+    function isText(value, min, max) {
+      return value is string && value.trim().size() >= min && value.size() <= max;
+    }
+
+    function isReaction(value) {
+      return value in ['sunflower', 'hand', 'plane', 'completed', 'task'];
+    }
+
+    // Uploaded files only: folder is 'posts' or 'avatars', and the file must be in the user's own folder.
+    function isUpload(url, folder, uid) {
+      return url is string
+        && url.size() < 1000
+        && url.matches('^(https://firebasestorage[.]googleapis[.]com(:443)?|http://(127[.]0[.]0[.]1|localhost|10[.]0[.]2[.]2):[0-9]+)/v0/b/[^/]+/o/' + folder + '%2F' + uid + '%2F.+$');
+    }
+
+    function isAvatar(url, uid) {
+      return url == null
+        || isUpload(url, 'avatars', uid)
+        || (url is string && url.size() < 1000 && url.matches('^https://[a-z0-9]+[.]googleusercontent[.]com/.+$'));
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if isMe(uid)
+        && request.resource.data.keys().hasOnly(['useruid', 'username', 'userimage', 'time'])
+        && request.resource.data.useruid == uid
+        && isText(request.resource.data.username, 2, 30)
+        && isAvatar(request.resource.data.userimage, uid)
+        && request.resource.data.time == request.time;
+      allow update: if isMe(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'userimage'])
+        && isText(request.resource.data.username, 2, 30)
+        && isAvatar(request.resource.data.userimage, uid);
+
+      // A follow is two documents written together: one under each user.
+      match /followers/{follower} {
+        allow read: if signedIn();
+        allow create: if isMe(follower)
+          && follower != uid
+          && validFollow(follower)
+          && existsAfter(/databases/$(database)/documents/users/$(follower)/followings/$(uid));
+        allow delete: if isMe(follower)
+          && !existsAfter(/databases/$(database)/documents/users/$(follower)/followings/$(uid));
+      }
+
+      match /followings/{followed} {
+        allow read: if signedIn();
+        allow create: if isMe(uid)
+          && followed != uid
+          && validFollow(followed)
+          && existsAfter(/databases/$(database)/documents/users/$(followed)/followers/$(uid));
+        allow delete: if isMe(uid)
+          && !existsAfter(/databases/$(database)/documents/users/$(followed)/followers/$(uid));
+      }
+
+      function validFollow(listedUid) {
+        return request.resource.data.keys().hasOnly(['useruid', 'username', 'userimage', 'time'])
+          && copiesProfile(request.resource.data, listedUid)
+          && request.resource.data.time == request.time;
+      }
+    }
+
+    match /posts/{postId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(
+          ['caption', 'postimage', 'imagePath', 'useruid', 'username', 'userimage', 'time'])
+        && copiesProfile(request.resource.data, request.auth.uid)
+        && isText(request.resource.data.caption, 3, 100)
+        && isUpload(request.resource.data.postimage, 'posts', request.auth.uid)
+        && request.resource.data.imagePath.matches('^posts/' + request.auth.uid + '/[^/]+$')
+        && request.resource.data.time == request.time;
+      allow update: if isMe(resource.data.useruid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caption'])
+        && isText(request.resource.data.caption, 3, 100);
+      allow delete: if isMe(resource.data.useruid);
+
+      function postExists() {
+        return exists(/databases/$(database)/documents/posts/$(postId));
+      }
+
+      match /likes/{uid} {
+        allow read: if signedIn();
+        allow create: if isMe(uid)
+          && postExists()
+          && request.resource.data.keys().hasOnly(['useruid', 'username', 'userimage', 'time'])
+          && copiesProfile(request.resource.data, uid)
+          && request.resource.data.time == request.time;
+        allow delete: if isMe(uid);
+      }
+
+      match /comments/{commentId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && postExists()
+          && request.resource.data.keys().hasOnly(['comment', 'useruid', 'username', 'userimage', 'time'])
+          && copiesProfile(request.resource.data, request.auth.uid)
+          && isText(request.resource.data.comment, 1, 500)
+          && request.resource.data.time == request.time;
+        allow delete: if isMe(resource.data.useruid);
+      }
+
+      // One award per user per post. Giving another one replaces it.
+      match /rewards/{uid} {
+        allow read: if signedIn();
+        allow create, update: if isMe(uid)
+          && postExists()
+          && request.resource.data.keys().hasOnly(['award', 'useruid', 'time'])
+          && request.resource.data.useruid == uid
+          && isReaction(request.resource.data.award)
+          && request.resource.data.time == request.time;
+        allow delete: if isMe(uid);
+      }
+    }
+
+    // The id of a direct chat is both user ids, sorted and joined with '_'.
+    match /chats/{chatId} {
+      function inChat() {
+        return signedIn() && request.auth.uid in chatId.split('_');
+      }
+
+      function validPreview(data) {
+        return isText(data.lastMessage, 1, 1000) && data.lastFrom == request.auth.uid;
+      }
+
+      allow get: if inChat();
+      allow list: if signedIn() && request.auth.uid in resource.data.participants;
+      allow create: if inChat()
+        && request.resource.data.keys().hasOnly(['participants', 'lastMessage', 'lastFrom', 'updatedAt'])
+        && request.resource.data.participants.size() == 2
+        && request.resource.data.participants[0] < request.resource.data.participants[1]
+        && request.resource.data.participants.join('_') == chatId
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.participants[0]))
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.participants[1]))
+        && validPreview(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+      allow update: if inChat() && (sendsMessage() || redactsPreview() || clearsMine());
+
+      function changed() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+
+      function sendsMessage() {
+        return changed().hasOnly(['lastMessage', 'lastFrom', 'updatedAt'])
+          && validPreview(request.resource.data)
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      function redactsPreview() {
+        return changed().hasOnly(['lastMessage'])
+          && resource.data.lastFrom == request.auth.uid
+          && isText(request.resource.data.lastMessage, 1, 1000);
+      }
+
+      // Deleting a chat hides its history for that user only.
+      function clearsMine() {
+        return changed().hasOnly(['clearedAt'])
+          && request.resource.data.clearedAt
+            .diff(resource.data.get('clearedAt', {})).affectedKeys().hasOnly([request.auth.uid])
+          && request.resource.data.clearedAt[request.auth.uid] == request.time;
+      }
+
+      match /messages/{messageId} {
+        allow read: if inChat();
+        allow create: if inChat()
+          && existsAfter(/databases/$(database)/documents/chats/$(chatId))
+          && request.resource.data.keys().hasOnly(['message', 'from', 'time'])
+          && request.resource.data.from == request.auth.uid
+          && isText(request.resource.data.message, 1, 1000)
+          && request.resource.data.time == request.time;
+        allow delete: if inChat() && isMe(resource.data.from);
+      }
+    }
+
+    // Everyone signed in can see that a group exists. Its members and messages are for members only.
+    match /chatrooms/{roomId} {
+      function isMember() {
+        return signedIn()
+          && exists(/databases/$(database)/documents/chatrooms/$(roomId)/members/$(request.auth.uid));
+      }
+
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['roomname', 'useruid', 'username', 'userimage', 'time'])
+        && copiesProfile(request.resource.data, request.auth.uid)
+        && isText(request.resource.data.roomname, 3, 40)
+        && request.resource.data.time == request.time;
+
+      match /members/{uid} {
+        allow read: if isMe(uid) || isMember();
+        allow create: if isMe(uid)
+          && existsAfter(/databases/$(database)/documents/chatrooms/$(roomId))
+          && request.resource.data.keys().hasOnly(['useruid', 'username', 'userimage', 'time'])
+          && copiesProfile(request.resource.data, uid)
+          && request.resource.data.time == request.time;
+        allow delete: if isMe(uid);
+      }
+
+      match /messages/{messageId} {
+        allow read: if isMember();
+        allow create: if isMember()
+          && request.resource.data.keys().hasOnly(
+            ['message', 'sticker', 'useruid', 'username', 'userimage', 'time'])
+          && copiesProfile(request.resource.data, request.auth.uid)
+          && hasOneBody(request.resource.data)
+          && request.resource.data.time == request.time;
+      }
+
+      function hasOneBody(data) {
+        return ('message' in data && !('sticker' in data) && isText(data.message, 1, 1000))
+          || ('sticker' in data && !('message' in data) && isReaction(data.sticker));
+      }
+    }
+  }
+}
