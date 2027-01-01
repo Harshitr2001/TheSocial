@@ -1,0 +1,29 @@
+{
+  "name": "thesocial-tools",
+  "description": "Firebase emulators, demo data and security rules tests for local development",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "emulators": "firebase emulators:start --project demo-thesocial --config ../firebase.json",
+    "seed": "node seed/seed.js",
+    "test": "firebase emulators:exec --project demo-thesocial-test --config ../firebase.json --only firestore,storage \"npm run test:running\"",
+    "test:running": "node --test --test-concurrency=1 rules/",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@firebase/rules-unit-testing": "5.0.2",
+    "eslint": "10.17.0",
+    "firebase": "12.19.0",
+    "firebase-tools": "14.27.0",
+    "globals": "17.15.1"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.4",
+    "tar": "^8.2.4",
+    "zod": "^4.6.7"
+  }
+}
